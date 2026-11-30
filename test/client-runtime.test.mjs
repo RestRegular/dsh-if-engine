@@ -245,29 +245,38 @@ test('TC-CR-07 面板选项按钮走 /game_choose（H6）', PANEL_SKIP, () => {
   const View = panelView(registrations, 'main') ?? panelView(registrations, 'sidebar.right.pane.tab');
   const view = render(View({ useProjection: (key) => (key === 'ifGame' ? panelGame : undefined) }));
   const { buttons } = collect(view);
-  const chooseBtn = buttons.find((b) => /推开沉重的门/.test(collect(b).texts.join(' ')));
-  assert.ok(chooseBtn, '应找到可点击的选项按钮');
+  const chooseBtn = buttons.find((b) => b.props['data-choice'] === 'open-door');
+  assert.ok(chooseBtn, '应找到 data-choice="open-door" 的可点击选项');
+  assert.equal(chooseBtn.props.disabled, false);
   chooseBtn.props.onClick();
   assert.equal(registrations.commands.length, 1);
   assert.match(registrations.commands[0][1], /\/game_choose open-door/);
 });
 
-test('TC-CR-08 面板开始按钮走 /game_start（H6）', PANEL_SKIP, () => {
+test('TC-CR-08 面板开始按钮走 /game_start（H6，按 frontend v0.2 约定收紧）', PANEL_SKIP, () => {
   const { entry, ctx, registrations } = harness();
   entry.factory(() => fakeReact()).apply(ctx);
   const View = panelView(registrations, 'main') ?? panelView(registrations, 'sidebar.right.pane.tab');
-  // 未开始状态：投影为 null，面板应提供开始按钮（TODO(frontend)：开始按钮文案或 data 属性）。
+  // frontend 约定：无游戏投影（null/undefined）时显示开始按钮。
   const view = render(View({ useProjection: () => null }));
-  const { buttons, texts } = collect(view);
-  assert.ok(texts.length >= 0, '空态不应崩溃');
-  // 若 frontend 在无投影时渲染开始按钮，点击应触发 /game_start。
-  const startBtn = buttons.find((b) => /开始|start/i.test(collect(b).texts.join(' ') + (b.props.title ?? '')));
-  if (startBtn) {
-    startBtn.props.onClick();
-    assert.equal(registrations.commands.length, 1);
-    assert.match(registrations.commands[0][1], /\/game_start/, '开始按钮应调用 /game_start');
-  }
-  // TODO(frontend)：若开始按钮只在有投影但 status=NOT_STARTED 时出现，补充对应断言。
+  const { buttons } = collect(view);
+  const startBtn = buttons.find((b) => b.props['data-action'] === 'start');
+  assert.ok(startBtn, '无投影时应显示 data-action="start" 的开始按钮');
+  assert.equal(startBtn.props.type, 'button');
+  assert.equal(startBtn.props.disabled, false, '非 busy 时开始按钮应可点击');
+  assert.ok(collect(startBtn).texts.includes('panel.start'), '文案应走 locale panel.start');
+  startBtn.props.onClick();
+  assert.equal(registrations.commands.length, 1, '点击开始按钮应触发一次命令');
+  assert.match(registrations.commands[0][1], /^\/game_start$/, '开始按钮应调用 /game_start');
+});
+
+test('TC-CR-12 有投影时面板不显示开始按钮（frontend v0.2 约定）', PANEL_SKIP, () => {
+  const { entry, ctx, registrations } = harness();
+  entry.factory(() => fakeReact()).apply(ctx);
+  const View = panelView(registrations, 'main') ?? panelView(registrations, 'sidebar.right.pane.tab');
+  const view = render(View({ useProjection: (key) => (key === 'ifGame' ? panelGame : undefined) }));
+  const { buttons } = collect(view);
+  assert.equal(buttons.some((b) => b.props['data-action'] === 'start'), false, '有游戏投影时不应显示开始按钮');
 });
 
 test('TC-CR-09 终局态显示结局文本', PANEL_SKIP, () => {
@@ -289,8 +298,8 @@ test('TC-CR-10 选项 disabled 态：when=false 的选项不可点击', PANEL_SK
   const View = panelView(registrations, 'main') ?? panelView(registrations, 'sidebar.right.pane.tab');
   const view = render(View({ useProjection: (key) => (key === 'ifGame' ? panelGame : undefined) }));
   const { buttons } = collect(view);
-  const disabledBtn = buttons.find((b) => /捡起古币/.test(collect(b).texts.join(' ')));
-  assert.ok(disabledBtn, '应渲染禁用选项');
+  const disabledBtn = buttons.find((b) => b.props['data-choice'] === 'take-coin');
+  assert.ok(disabledBtn, '应渲染带 data-choice="take-coin" 的选项按钮');
   assert.equal(disabledBtn.props.disabled, true, 'when=false 的选项应 disabled');
   assert.equal(disabledBtn.props.onClick, undefined, '禁用选项不应绑定 onClick');
 });

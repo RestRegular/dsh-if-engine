@@ -129,10 +129,11 @@
 | TC-CR-05 | 面板四 slot | 四个 slot 均已注册 |
 | TC-CR-06 | GamePanel 渲染 | 场景/选项/骰子/属性背包文本齐全 |
 | TC-CR-07 | 面板选项按钮 | 走 `/game_choose`（H6） |
-| TC-CR-08 | 面板开始按钮 | 走 `/game_start`（H6） |
+| TC-CR-08 | 面板开始按钮 | 无投影时显示 `data-action="start"`，走 `/game_start`（H6；已按 frontend 约定收紧为必断言） |
 | TC-CR-09 | 终局态 | 显示 outcome；选项不可点击 |
 | TC-CR-10 | disabled 态 | when=false 选项 disabled 且无 onClick |
 | TC-CR-11 | 空态 | 无 projection 时四 slot 不崩 |
+| TC-CR-12 | 开始按钮显隐 | 有投影时不显示开始按钮（frontend v0.2 约定） |
 
 > 面板用例（TC-S-03/04、TC-CR-05~11）通过 `panelDelivered()` 特性检测自动 skip：frontend 在 `client.js` 写入任一 panel slot 名后，同一命令自动转为真执行。
 
@@ -222,6 +223,6 @@ TC-V-08 原写法假设 validate 一次返回全部错误，与契约 v1.1 §2 f
 | `test/host.test.mjs` | TC-H-01~05（L2 同一性） |
 | `test/projection.test.mjs` | TC-P-01~05（L4 投影重放） |
 | `test/client-static.test.mjs` | TC-S-01~05（含 v0.2 面板静态检查） |
-| `test/client-runtime.test.mjs` | TC-CR-01~11（含 v0.2 面板运行时） |
+| `test/client-runtime.test.mjs` | TC-CR-01~12（含 v0.2 面板运行时） |
 
-> 当前实测：56 pass / 9 skip（面板用例，待 frontend 落盘自动启用）/ 0 fail。原有 55 项全绿不受影响；契约 v1.1 四项澄清与 §14 九条要点均已复核，引用仍准确。面板用例见 §4.6/§4.6b。
+> 当前实测：**66 pass / 0 skip / 0 fail**。frontend 面板已交付，9 项面板用例全部由 skip 转为真执行并通过；另按 frontend 明确的开始按钮约定收紧 TC-CR-08 为必断言，并新增 TC-CR-12（有投影时不显示开始按钮）、把 `data-choice` 属性纳入 TC-CR-07/10 断言。契约 v1.1 四项澄清与 §14 九条要点均已复核，引用仍准确。面板用例见 §4.6/§4.6b。
