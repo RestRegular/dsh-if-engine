@@ -1,10 +1,11 @@
-# dsh-if-engine 数据契约与接口定义（v1.2 · MVP 实现权威依据）
+# dsh-if-engine 数据契约与接口定义（v1.3 · MVP 实现权威依据）
 
 > 本文是 backend / frontend / qa 的唯一契约来源。架构背景见 `docs/architecture.md`。
 > 类型用 TypeScript 语法表述，**运行时不引入编译链**，JS 实现按同等结构返回普通对象。
 > 凡标注「硬约束」的条目不得更改；有歧义时以本文为准，需变更先找 architect 裁决并 bump `GameState.version`。
 > **v1.1 变更（仅澄清，不改语义）**：按 QA 首轮反馈冻结纯函数层导出名与 `rollCheck` 返回结构（Q-01/Q-02）；明确 CHOOSE 的空 state 判定优先于定义解析（Q-05）；补充投影必须从头重放、全局 definitions Map 仅内置单剧本使用，并登记 P1 技术债（Q-06）。`GameState.version` 与 `PROJECTION_STATE_VERSION` 均保持 1。
 > **v1.2 变更（UI 槽位）**：panel 追加专用游戏界面需求，推翻 Q2 的 Chat row 降级；§11 改为「专用面板为主（四 slot 模式）、Chat row 为辅」。数据结构与 Host 接口不变，无需改 `GameState.version`。
+> **v1.3 变更（实测更正，语义不变）**：UI 报错根因源码调研推翻了本契约此前关于命令 API 的 TODO 猜测。§8/§10 命令注册名去掉点号前缀、handler 改从 `invocation.rawInput` 解析并返回 `CommandResult`；§9 投影改为折叠 `command/run` + `command/done` log-only 事件；§11 删除不存在的 `currentSessionId` 服务并给出 main slot 的正确 sessionId 取法。全部依据见记忆 `0f99ea8b`（DSH 0.2.2-rc.5 源码实测）。R2 风险随之标记为已解决。
 
 ---
 
@@ -383,6 +384,17 @@ interface GameService {
 - 方法内部调用 `reduce`，把新的完整 `GameState` 交给投影层，再返回**有界**的 `GameStateView`。
 - 不修改 profile 的 `cordis.patch.yml`；可调参数放 `Config`。
 
+**Host 命令注册契约（v1.3 实测更正，替代此前 TODO 猜测）**
+
+UI 按钮经 `ctx.commands.register()` 注册的 session command 走 Host。以下为 DSH 0.2.2-rc.5 的真实 API 事实：
+
+1. **命令名**：正则 `^[a-z][a-z0-9_-]*$`，**禁止点号**。注册名必须是 `game_start` / `game_choose` / `game_roll` / `game_status`；不得写成 `dsh-if-engine.game_start`（此类带点号名会让 `register` 抛错，若被 try/catch 吞掉则命令根本没注册）。
+2. **handler 参数**：`CommandInvocation`（dsh-commands/src/types.ts:40-58）只有 `{ commandId, agent, rawInput, attachments, signal }`，**没有 input / args / definitionId**。业务参数必须从 `invocation.rawInput` 字符串解析（含分隔空格）。
+3. **handler 返回**：`CommandResult` = `{ kind: 'success' | 'error', text?: string }`，**不是 Result 对象**。`GameService` 返回的 `Result` 需在 handler 内映射成 `CommandResult`（成功填 `kind:'success'` + 有界视图文本，失败填 `kind:'error'` + `error.message`）。
+4. **Client 调用**：`ctx.remote.commands.execute(sessionId, line, attachments)` 三个业务参数；`inject` 必须同时写 `remote` 与 `remote.commands`（记忆 0f99ea8b ④，签名本身正确）。
+
+> 证据：`dsh-commands/src/index.ts:180-209,360-388`；`dsh-commands/src/types.ts:40-58`；`dsh-client-ui-plan/src/client/index.ts:119-125`。
+
 ---
 
 ## 9. 投影与会话重放
@@ -396,14 +408,13 @@ interface GameProjection {
 ```
 
 - `apply` 是纯同步函数；对无关事件返回**同一引用**。
-- 折叠依据：工具调用事件携带工具名与参数，映射为 `Action` 后调用 `reduce`：
-  - `game_start` + `{ definition }` → `START`
-  - `game_choose` + `{ choiceId }` → `CHOOSE`
-  - `game_roll` + `{ check }` → `ROLL`
-  - 其他工具 / 事件 → 返回原 state
-- 工具结果只给模型看有界视图；**投影从工具参数重算**，不依赖结果文本（H3/H7）。
+- **折叠依据有两条来源（v1.3 实测更正）**：
+  1. **Agent 工具路径**：工具调用事件携带工具名与参数，映射为 `Action` 后调用 `reduce`（`game_start` → `START`、`game_choose` → `CHOOSE`、`game_roll` → `ROLL`）。
+  2. **UI 命令路径**：命令执行产生 `command/run` + `command/done` 两个 **log-only** 事件（不是 `tool/call`）。`command/run.data.name` = 命令名（`game_start` / `game_choose` / `game_roll`），`command/run.data.args` = `rawInput` 字符串。**投影必须额外折叠 `command/run` 才能刷新专用面板**——此前只折叠 `tool/call`，导致 UI 操作后面板不刷新。
+- 工具结果只给模型看有界视图；**投影从工具参数 / `command/run.data.args` 重算**，不依赖结果文本（H3/H7）。
+- **已知简化（v1.3）**：`command/run` 在 handler 执行前写入日志；命令失败时 `command/done` 携带的 error 当前**不做状态回滚**。即失败命令的 `command/run` 仍会被折叠尝试。MVP 接受此简化；若后续需要严格回滚，作为 P1 技术债处理。
 - `stateVersion` 变化时 bump，旧的 projection checkpoint 作废。
-- 具体事件类型名（`tools/execute` 等）需在实现时以 inspection 或包源码确认；确认结果写回本节，不影响此处契约。
+- 事件类型名已由源码实测确认（记忆 0f99ea8b），不再是 TODO：`tool/call`（工具路径）与 `command/run` / `command/done`（命令路径）。
 - Client 通过 Host 投影的 `wire.view` 拿视图，**不自行折叠事件**（H5）。
 
 **定义解析约束（Q-06 · MVP 边界）**
@@ -417,7 +428,7 @@ interface GameProjection {
 
 ## 10. Agent 工具定义（Host 注册）
 
-工具命名前缀 `game_`，参数与 `GameService` 方法一一对应。工具结果返回 `Result<GameStateView>` 的 JSON，且只包含有界视图（tool-design：bounded output）。
+工具命名前缀 `game_`，参数与 `GameService` 方法一一对应。工具结果返回 `Result<GameStateView>` 的 JSON，且只包含有界视图（tool-design：bounded output）。**注意：Agent 工具名与 UI 命令注册名同名（均为 `game_start` / `game_choose` / `game_roll` / `game_status`），命令名不得带点号前缀（见 §8 命令注册契约）。**
 
 | 工具 | 参数 | 返回 |
 |---|---|---|
@@ -456,7 +467,14 @@ interface GameStateView {
 - **专用面板（主，v0.2.0 起）**：panel 追加需求推翻 Q2 降级。用 dsh-team-hub 已实测的四 slot 模式 `sidebar.right.pane.tab` + `sidebar.right.pane.tab.title` + `main` + `sidebar.panellist`（注册样例 `@restregular/dsh-team-hub/client.js:3214-3225`，记忆 864c5446 已验证侧栏真实渲染），承载场景叙事、选项、角色卡、背包与骰子结果。
 - **Chat row（辅，保留）**：`ctx.uiConversation.events.register()` 注册 `kind: 'if-narrative'`，view 在 `conversation.chat.node` slot；承载 `narrate` / `scene` / `dice` 三类事件。
 - 组件：`SceneView` / `ChoiceList` / `CharSheet` / `Inventory` / `DiceResult`；本地只保留 UI 临时状态（展开/折叠、输入框内容）。
-- UI 按钮经 `ctx.remote.commands.execute()`（入口待 inspection 确认）调用 `GameService.choose()`，展示返回的 `error.message`。
+- UI 按钮经 `ctx.remote.commands.execute(sessionId, line, attachments)` 调用 Host（入口已实测确认，`inject` 写 `remote` 与 `remote.commands`），走 §8 的 `GameService.choose()`，展示返回的 `error.message`。
+- **sessionId 取法（v1.3 实测更正）**：`ctx.get('currentSessionId')` 服务**不存在**，禁止使用。
+  - `sidebar.right.pane.tab` 是 session scope，直接用 `props.sessionId`。
+  - `main` 是 root scope，没有 sessionId，用：
+    ```js
+    useSessions(state => Object.values(state.byId).find(s => (s.retainedBy?.mainView ?? 0) > 0)?.id)
+    ```
+  - 证据：`dsh-client-ui-cordis/src/client/CordisPanel.tsx:128-129`、`docs/subsystems/slots.md:107-118`。
 - 可见文案走 Client locale service；样式只用 `--dsw-alias-*` token；class 统一 `dsh-if-` 前缀。
 - `client.js` 必须整体 IIFE 包裹（H4）。
 

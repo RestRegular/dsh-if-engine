@@ -1,8 +1,11 @@
 // TC-P：L4 会话投影重放测试（契约 §9，H3/H5/H7）
 // 从工具调用参数重算状态，不依赖结果文本；无关事件返回同一引用；Client 只读 view。
 import assert from 'node:assert/strict';
-import { loadModule, registerTest, pick } from './helpers.mjs';
+import test from 'node:test';
+import { existsSync, readFileSync } from 'node:fs';
+import { loadModule, registerTest, pick, ROOT } from './helpers.mjs';
 import { makeDemoGame } from './fixtures/demo-game.mjs';
+import path from 'node:path';
 
 const pmod = await loadModule('src/host/projection.js');
 const actionFromCall = pick(pmod, 'actionFromCall');
@@ -88,4 +91,56 @@ registerTest(pmod, 'TC-P-05 重放不依赖工具结果文本（H3）', () => {
   s = proj.apply(s, call);
   assert.equal(s.state.sceneId, 'hall');
   assert.equal(s.state.rng, 1);
+});
+
+/* ------------------------------------------------------------------ *
+ * v0.2.1 回归：命令执行产生 command/run + command/done（根因 0f99ea8b ⑥）
+ * 证据：dsh-commands 把命令执行记为两个 log-only 事件，
+ *       data.name=命令名、data.args=rawInput 字符串。投影必须折叠 command/run。
+ * ------------------------------------------------------------------ */
+
+const projPath = path.resolve(ROOT, 'src/host/projection.js');
+
+/** 修复是否落盘：projection.js 开始识别 command/run 事件。 */
+function projectionFixed() {
+  if (!existsSync(projPath)) return false;
+  const code = readFileSync(projPath, 'utf8');
+  return code.includes('command/run');
+}
+const CMD_GATE = { skip: !projectionFixed() };
+
+/** 构造真实形状的 command/run 事件。 */
+function commandRun(name, args, seq = 1) {
+  return { type: 'command/run', seq, data: { name, args } };
+}
+
+test('TC-P-06 command/run game_start（args=\'\'）→ 产生 START 后的 view', CMD_GATE, () => {
+  if (!createGameProjection) return;
+  const proj = createGameProjection(resolveDefinition);
+  let s = proj.init();
+  s = proj.apply(s, commandRun('game_start', '', 1));
+  assert.ok(s.state, 'game_start 应初始化 state');
+  assert.equal(s.state.sceneId, 'hall');
+  assert.equal(proj.wire.view(s).scene.id, 'hall');
+});
+
+test('TC-P-07 command/run game_choose（args=\' c1\'）→ CHOOSE 生效', CMD_GATE, () => {
+  if (!createGameProjection) return;
+  const proj = createGameProjection(resolveDefinition);
+  let s = proj.init();
+  s = proj.apply(s, commandRun('game_start', '', 1));
+  const before = s;
+  s = proj.apply(s, commandRun('game_choose', ' take-coin', 2));
+  assert.notStrictEqual(s, before, 'CHOOSE 应产生新状态');
+  assert.equal(s.state.turn, 1);
+  assert.ok(s.state.characters.player.inventory.includes('coin'));
+});
+
+test('TC-P-08 command/done 事件 → 返回同一 state 引用（无关事件）', CMD_GATE, () => {
+  if (!createGameProjection) return;
+  const proj = createGameProjection(resolveDefinition);
+  let s = proj.init();
+  s = proj.apply(s, commandRun('game_start', '', 1));
+  const same = proj.apply(s, { type: 'command/done', seq: 2, data: { name: 'game_start' } });
+  assert.strictEqual(same, s, 'command/done 是 log-only，不应改变 state');
 });

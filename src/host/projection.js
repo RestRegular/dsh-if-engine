@@ -1,7 +1,19 @@
 /**
- * sessionProjection definition: folds tool-call events back into GameState.
- * Contract: docs/contracts.md §9. H3/H7: recompute from tool args, never from
- * result text; no new session event types. H5: Client only reads wire.view.
+ * sessionProjection definition: folds game command / tool calls back into
+ * GameState. Contract: docs/contracts.md §9. H3/H7: recompute from call args,
+ * never from result text; no new session event types. H5: Client only reads
+ * wire.view.
+ *
+ * Two event sources carry player actions:
+ *   - tool/call  (Agent path): data.name + data.arguments (JSON string)
+ *   - command/run (UI path, log-only, dsh-commands/src/index.ts:372-388):
+ *       data.name = bare command name, data.args = rawInput string
+ * command/done needs no handling (unrelated events return the same reference).
+ *
+ * KNOWN SIMPLIFICATION: command/run is written before the handler runs, so the
+ * projection folds optimistically. If the handler later fails, command/done
+ * carries kind=error but this projection does not roll back the optimistic
+ * fold. MVP accepts this; a P1 fix can reconcile on command/done.
  *
  * The runtime calls stateSchema.parse() and wire.viewSchema.parse() for
  * validation. A minimal pass-through schema keeps this bundle dependency-free
@@ -10,6 +22,7 @@
 
 import { reduce } from '../engine/reduce.js';
 import { viewOf } from '../engine/resolve-choice.js';
+import { parseRawInput } from './commands.js';
 
 export const PROJECTION_KEY = 'dshIfEngine';
 export const PROJECTION_STATE_VERSION = 1;
@@ -20,27 +33,51 @@ const TOOL_START = 'game_start';
 const TOOL_CHOOSE = 'game_choose';
 const TOOL_ROLL = 'game_roll';
 
-/** Extract a tool call's name and parsed arguments from a session event. */
-function callOf(event) {
-  if (event?.type !== 'tool/call') return null;
-  const data = event.data ?? {};
-  const name = data.name;
-  if (!name) return null;
-  let args = data.arguments;
-  if (typeof args === 'string') {
-    try { args = JSON.parse(args); } catch { return null; }
+/**
+ * Extract a name + args object from a session event.
+ * Both tool/call and command/run are normalized to the same shape so the
+ * existing actionFromCall/reduce pipeline can be reused unchanged.
+ */
+export function callOf(event) {
+  const data = event?.data ?? {};
+  if (event?.type === 'tool/call') {
+    const name = data.name;
+    if (!name) return null;
+    let args = data.arguments;
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args); } catch { return null; }
+    }
+    if (!args || typeof args !== 'object') return null;
+    return { name, args };
   }
-  if (!args || typeof args !== 'object') return null;
-  return { name, args };
+  if (event?.type === 'command/run') {
+    const name = data.name;
+    if (!name) return null;
+    const arg = parseRawInput(name, data.args);
+    if (arg === undefined || arg === null) return null;
+    // Normalize game_start's definitionId string into the tool-call arg shape;
+    // game_choose yields a bare choiceId string; game_roll yields a check object.
+    switch (name) {
+      case TOOL_START:
+        return { name, args: { definitionId: arg.definitionId } };
+      case TOOL_CHOOSE:
+        return { name, args: { choiceId: arg } };
+      case TOOL_ROLL:
+        return { name, args: { check: arg } };
+      default:
+        return null;
+    }
+  }
+  return null;
 }
 
-/** Map a tool call to an Action, or null for unrelated events. */
+/** Map a normalized call to an Action, or null for unrelated events. */
 export function actionFromCall(call) {
   if (!call) return null;
   switch (call.name) {
     case TOOL_START:
       // P0: model passes definitionId; definition is filled server-side and
-      // supplied to the projection via `setDefinition` for replay.
+      // supplied to the projection via resolveDefinition for replay.
       return { type: 'START', definitionId: call.args.definitionId, ...(call.args.definition ? { definition: call.args.definition } : {}) };
     case TOOL_CHOOSE:
       if (typeof call.args.choiceId !== 'string') return null;

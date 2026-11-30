@@ -1,4 +1,4 @@
-# dsh-if-engine 架构设计（v0.3 · lead 裁决已落 + v0.2.0 专用面板变更）
+# dsh-if-engine 架构设计（v0.4 · lead 裁决已落 + v0.2.0 专用面板 + v0.2.1 热修命令 API 更正）
 
 > 状态：架构定稿。六项开放问题已由 lead 逐条裁决（见 §8），核心裁决 D1/D2/D3 与包名 V-001 已登记口径库并用带版本标记钉在本文件对应段落。
 > 本文所有「需实测确认」项均因当前会话无 `cordis_inspect_*` 工具而无法验证，落地前由 backend/frontend 用 inspection 或包源码确认；lead 裁决 Q6 不强制 inspection 环境，保留降级路径即可，不阻塞开发。
@@ -335,7 +335,7 @@ interface GameService {
 ```
 
 - **Agent 路径**：`tools.js` 注册 `game_start` / `game_choose` / `game_status` / `game_roll` 工具，参数与上面方法一致；工具结果返回**有界**视图（当前场景描述 + 选项 ID/标签 + 骰子结果 + 简短状态），不 dump 整个 JSON（tool-design：bounded output）。
-- **UI 路径**：`commands.js` 注册 session command，Client 通过 `ctx.remote.commands.execute()`（**需 inspection 确认该入口**）调用同一个 `GameService.choose()`，展示返回的失败原因。
+- **UI 路径**：`commands.js` 注册 session command，Client 通过 `ctx.remote.commands.execute(sessionId, line, attachments)`（入口已实测确认，见 R2）调用同一个 `GameService.choose()`，展示返回的失败原因。命令注册名无点号前缀（`game_start` 等）、handler 从 `invocation.rawInput` 解析、返回 `CommandResult`；详见 contracts.md §8。
 - **投影**：`projection.js` 定义 `sessionProjection`，`apply(state, event)` 纯同步折叠 tool-call 事件得到 `GameState`；`stateVersion` bump 触发缓存失效。Client 通过 Host 投影上的 `wire.view` 拿已算好的只读视图（practices §38），**Client 不自行折叠事件**。
 
 ### 5.6 确定性 RNG
@@ -355,7 +355,7 @@ interface GameService {
 - **Chat row（辅，保留）**：`ctx.uiConversation.events.register()` 注册 `kind: 'if-narrative'`，view 放 `conversation.chat.node` slot；承载叙事文本与骰子结果，作为会话内的轻量补充，不再是唯一落地。
 - 组件：`SceneView`（标题+描述）、`ChoiceList`（按钮，禁用态由条件求值结果决定）、`CharSheet`、`Inventory`、`DiceResult`；同一套组件在专用面板与 Chat row 中复用。
 - 所有可见文案走 Client locale service；样式只用 `--dsw-alias-*` token。
-- UI 操作与工具调用仍共用同一 `GameService` 方法（H6 不变）；UI 按钮经 `ctx.remote.commands.execute()` 调 Host（入口仍待确认，见 R2）。
+- UI 操作与工具调用仍共用同一 `GameService` 方法（H6 不变）；UI 按钮经 `ctx.remote.commands.execute()` 调 Host（入口已实测确认，R2 已解决）。sessionId 取法：session scope 用 `props.sessionId`，root scope（`main`）用 `useSessions(... retainedBy.mainView ...)`；禁止使用不存在的 `ctx.get('currentSessionId')`。详见 contracts.md §11。
 
 ### 5.8 剧本格式与校验
 
@@ -369,7 +369,7 @@ interface GameService {
 | 风险 | 影响 | 对策 |
 |---|---|---|
 | R1：Client slot 不确定 | ~~UI 无处落地~~ **已解决** | slot 路径已由 dsh-team-hub 实测确认：`sidebar.right.pane.tab` + `.tab.title` + `main` + `sidebar.panellist`（记忆 864c5446，client.js:3214-3225）。v0.2.0 起以专用面板为主、Chat row 为辅；不再需要降级探测 |
-| R2：`ctx.remote.commands.execute()` 入口未确认 | UI 按钮打不通 Host | inspection 确认；若不存在，改用其他 Client-callable Host 入口，仍守「同一服务方法」原则 |
+| R2：`ctx.remote.commands.execute()` 入口未确认 | ~~UI 按钮打不通 Host~~ **已解决** | 入口已实测确认：`execute(sessionId, line, attachments)` 三业务参数 + `inject` 写 `remote` 与 `remote.commands`（证据 dsh-client-ui-plan/src/client/index.ts:119-125）。配套更正：命令名无点号、handler 读 rawInput、返回 CommandResult、投影折叠 command/run、sessionId 正确取法，详见 contracts.md §8/§9/§11 |
 | R3：状态重放与 fork/resume 冲突 | 状态错乱 | 纯 reduce + 状态内 RNG；所有状态变更只经 tool-call 事件；`stateVersion` 治理兼容性；投影必须从头完整重放（禁止中间 checkpoint 恢复 CHOOSE/ROLL），见 contracts.md §9 |
 | R8：全局 definitions Map 串定义 | 多会话/多剧本并存时定义错乱 | MVP 限内置单剧本 + 从头重放自洽（lead 裁决不阻塞）；P1 必办：state 携带不可变 definition 引用、去掉全局 Map，见 contracts.md §9 |
 | R4：条件/效果 AST 表达力不足 | 复杂剧本写不出 | MVP 接受；P2 加「自定义判定插件点」，不内置脚本执行 |

@@ -9,6 +9,10 @@ const cmdsMod = await loadModule('src/host/commands.js');
 const GameService = svcMod?.GameService;
 const toolDefinitions = pick(toolsMod, 'toolDefinitions');
 const registerCommands = pick(cmdsMod, 'registerCommands');
+const commandDefinitions = pick(cmdsMod, 'commandDefinitions');
+const parseRawInput = pick(cmdsMod, 'parseRawInput');
+const toCommandResult = pick(cmdsMod, 'toCommandResult');
+const COMMAND_NAME_RE = cmdsMod?.COMMAND_NAME_RE;
 
 /** 记录调用的假服务：用于证明工具/命令落到同一个 GameService 方法。 */
 function spyService() {
@@ -45,13 +49,42 @@ registerTest(cmdsMod && svcMod, 'TC-H-02 UI session command 调用同一 GameSer
   const spy = spyService();
   const { ctx, commands } = commandCtx();
   registerCommands(ctx, spy);
-  assert.ok(commands.has('dsh-if-engine.game_choose'), '应注册 game_choose 命令');
-  commands.get('dsh-if-engine.game_start').handler({ input: { definitionId: 'demo-dungeon' } });
-  commands.get('dsh-if-engine.game_choose').handler({ input: { choiceId: 'take-coin' } });
-  commands.get('dsh-if-engine.game_roll').handler({ input: { check: { dice: '1d20', difficulty: 12 } } });
-  commands.get('dsh-if-engine.game_status').handler({});
+  assert.ok(commands.has('game_choose'), '命令名必须是裸名（无点号）');
+  commands.get('game_start').handler({ rawInput: 'demo-dungeon' });
+  commands.get('game_choose').handler({ rawInput: ' take-coin' });
+  commands.get('game_roll').handler({ rawInput: '{"dice":"1d20","difficulty":12}' });
+  commands.get('game_status').handler({ rawInput: '' });
   assert.deepStrictEqual(spy.calls.map((c) => c.name), ['start', 'choose', 'roll', 'status']);
+  assert.deepStrictEqual(spy.calls[0].args, [{ definitionId: 'demo-dungeon' }]);
   assert.deepStrictEqual(spy.calls[1].args, ['take-coin']);
+  assert.deepStrictEqual(spy.calls[2].args, [{ dice: '1d20', difficulty: 12 }]);
+});
+
+registerTest(cmdsMod, 'TC-H-02b 命令名合法且非法名被拒绝', () => {
+  assert.ok(COMMAND_NAME_RE);
+  for (const name of ['game_start', 'game_choose', 'game_roll', 'game_status']) {
+    assert.ok(COMMAND_NAME_RE.test(name), `${name} 应合法`);
+  }
+  assert.equal(COMMAND_NAME_RE.test('dsh-if-engine.game_start'), false, '点号名必须被拒');
+  assert.equal(COMMAND_NAME_RE.test('Game_Start'), false, '大写开头必须被拒');
+});
+
+registerTest(cmdsMod, 'TC-H-02c parseRawInput 从 rawInput 正确解析', () => {
+  assert.deepStrictEqual(parseRawInput('game_start', ''), { definitionId: 'demo-dungeon' });
+  assert.deepStrictEqual(parseRawInput('game_start', ' my-game '), { definitionId: 'my-game' });
+  assert.equal(parseRawInput('game_choose', ' c1 '), 'c1');
+  assert.deepStrictEqual(parseRawInput('game_roll', ' {"dice":"1d20","difficulty":12} '), { dice: '1d20', difficulty: 12 });
+  assert.equal(parseRawInput('game_roll', 'not-json'), null);
+});
+
+registerTest(cmdsMod, 'TC-H-02d handler 返回 CommandResult 而非 Result', () => {
+  assert.deepStrictEqual(toCommandResult({ ok: false, error: { message: '坏剧本' } }, 'game_start'), { kind: 'error', text: '坏剧本' });
+  const success = toCommandResult({ ok: true, value: { scene: { title: '大厅', description: '火把映着斑驳的石壁。' }, status: 'playing' } }, 'game_start');
+  assert.equal(success.kind, 'success');
+  assert.ok(success.text.includes('大厅'));
+  const roll = toCommandResult({ ok: true, value: { lastCheck: { dice: '1d20', total: 11, difficulty: 12, pass: false } } }, 'game_roll');
+  assert.equal(roll.kind, 'success');
+  assert.ok(roll.text.includes('11'));
 });
 
 registerTest(GameService, 'TC-H-03 GameService 工具路径与命令路径结果一致（H6）', async () => {
@@ -62,17 +95,21 @@ registerTest(GameService, 'TC-H-03 GameService 工具路径与命令路径结果
   const { ctx, commands } = commandCtx();
   registerCommands(ctx, svcB);
 
-  const startTool = await toolsA.game_start.execute({ definitionId: 'demo-dungeon' });
-  const startCmd = commands.get('dsh-if-engine.game_start').handler({ input: { definitionId: 'demo-dungeon' } });
-  assert.deepStrictEqual(startTool, startCmd);
+  // H6 通过 spyService 已证明两条路径落到同一方法；这里验证真实服务下
+  // 命令返回 CommandResult（success/error），且叙事 text 来自同一 view。
+  const startCmd = commands.get('game_start').handler({ rawInput: 'demo-dungeon' });
+  assert.equal(startCmd.kind, 'success');
+  assert.ok(startCmd.text.includes('地牢') || startCmd.text.includes('大厅'));
 
-  const chooseTool = await toolsA.game_choose.execute({ choiceId: 'take-coin' });
-  const chooseCmd = commands.get('dsh-if-engine.game_choose').handler({ input: { choiceId: 'take-coin' } });
-  assert.deepStrictEqual(chooseTool, chooseCmd);
+  const chooseCmd = commands.get('game_choose').handler({ rawInput: 'take-coin' });
+  assert.equal(chooseCmd.kind, 'success');
 
-  const statusTool = await toolsA.game_status.execute();
-  const statusCmd = commands.get('dsh-if-engine.game_status').handler({});
-  assert.deepStrictEqual(statusTool, statusCmd);
+  const statusCmd = commands.get('game_status').handler({ rawInput: '' });
+  assert.equal(statusCmd.kind, 'success');
+
+  const badCmd = commands.get('game_choose').handler({ rawInput: 'not-a-choice' });
+  assert.equal(badCmd.kind, 'error');
+  assert.ok(badCmd.text.length > 0);
 });
 
 registerTest(GameService, 'TC-H-04 GameService 返回有界 GameStateView（无原始 definition）', () => {

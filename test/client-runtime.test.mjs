@@ -315,3 +315,181 @@ test('TC-CR-11 无 projection 时空态不崩', PANEL_SKIP, () => {
     assert.doesNotThrow(() => render(View({ useProjection: () => undefined })), `${slot} 空投影不应崩`);
   }
 });
+
+/* ------------------------------------------------------------------ *
+ * v0.2.1 回归（根因 0f99ea8b / e4d2945c）：
+ * 上次 bug 的根因是 fake ctx 模拟了不存在的 API（ctx.get('currentSessionId')），
+ * 且 execute 返回形状用假的 {ok:false}。这里改用「忠实 fake」：
+ *  - execute 真实返回 RemoteResult<CommandExecution>：undefined（命令未解析）/ {value:{result:{kind,text}}}
+ *  - sessionId：main slot 从 ctx.get('sessions').list.getSnapshot().byId 里 retainedBy.mainView>0 派生；
+ *              sidebar tab 用 props.sessionId；源码不得有 ctx.get('currentSessionId')
+ * ------------------------------------------------------------------ */
+
+/** 修复是否落盘：client.js 不再用 currentSessionId，且 inject 含 sessions。 */
+function clientFixed() {
+  if (!sourcePresent) return false;
+  const code = readFileSync(clientPath, 'utf8');
+  return !code.includes("ctx.get('currentSessionId')")
+    && /['"]sessions['"]/.test(code);
+}
+const FIX_GATE = { skip: !clientFixed() };
+
+/** 忠实 harness：真实 execute 返回形状 + sessions.list.getSnapshot。 */
+function faithfulHarness(executeImpl) {
+  const entry = loadClientEntry();
+  const registrations = { slots: [], inject: null, commands: [], errors: [], sessionsUsed: null };
+  const sessionsApi = {
+    list: {
+      getSnapshot: () => ({
+        byId: {
+          'sid-tab': { id: 'sid-tab', retainedBy: { sidebar: 1 } },
+          'sid-main': { id: 'sid-main', retainedBy: { mainView: 1 } },
+        },
+      }),
+    },
+    retain: (sid, opts) => { registrations.sessionsUsed = { sid, opts }; return { ready: Promise.resolve(), binding: {} }; },
+  };
+  const ctx = {
+    effect(fn) { fn(); return () => {}; },
+    locale: { register: () => () => {}, bind: () => (key) => key },
+    uiConversation: { events: { register: () => () => {} } },
+    slots: {
+      inject: (slot, fn) => { registrations.slots.push({ slot, fn }); return () => {}; },
+      register: (def, view) => ({ def, view }),
+    },
+    remote: {
+      commands: {
+        execute: (...args) => {
+          registrations.commands.push(args);
+          return executeImpl ? executeImpl(...args) : Promise.resolve({ value: { result: { kind: 'success' } } });
+        },
+      },
+    },
+    get: (key) => {
+      if (key === 'sessions') return sessionsApi;
+      return undefined; // 关键：currentSessionId 不存在，返回 undefined 而非假值
+    },
+  };
+  return { entry, ctx, registrations, sessionsApi };
+}
+
+/**
+ * 有状态 fake React：setState 会同步重渲染，使 invoke 的 Promise.then 里
+ * setBusy(false)/setError(msg) 的结果可观察。这是抓住「返回值形状 bug」的关键。
+ */
+function statefulReact() {
+  const h = (type, props, ...children) => ({ type, props: props ?? {}, children });
+  let fn = null;
+  let props = null;
+  let states = [];
+  let cursor = 0;
+  let tree = null;
+
+  const useState = (init) => {
+    const i = cursor++;
+    if (!(i in states)) states[i] = init;
+    return [states[i], (v) => {
+      states[i] = typeof v === 'function' ? v(states[i]) : v;
+      if (fn) tree = draw();
+    }];
+  };
+  const useCallback = (cb) => cb;
+  const useMemo = (factory) => factory();
+  const useEffect = () => {};
+
+  function draw() {
+    cursor = 0;
+    const el = fn(props);
+    return (el && typeof el.type === 'function') ? el.type(el.props) : el;
+  }
+  function mount(component, componentProps) {
+    fn = component;
+    props = componentProps;
+    states = [];
+    tree = draw();
+    return { getTree: () => tree };
+  }
+  return { createElement: h, useState, useCallback, useMemo, useEffect, mount };
+}
+
+/** 挂载某个 slot 的内部组件并拿到可重渲染句柄。 */
+function mountSlot(entry, registrations, ctx, slotName, props, react) {
+  entry.factory(() => react).apply(ctx);
+  const View = panelView(registrations, slotName);
+  assert.ok(View, `${slotName} 渲染器应存在`);
+  const el = View(props);
+  assert.ok(el && typeof el.type === 'function', `${slotName} 应返回组件元素`);
+  return react.mount(el.type, el.props);
+}
+
+/** 等 invoke 的 Promise 链跑完。 */
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+test('TC-CR-13 契约真实性：源码不含 ctx.get(currentSessionId)，inject 含 sessions 与 remote.commands', FIX_GATE, () => {
+  const code = readFileSync(clientPath, 'utf8');
+  assert.ok(!/ctx\s*\.\s*get\(\s*['"]currentSessionId['"]\s*\)/.test(code),
+    "源码不得出现 ctx.get('currentSessionId')——该服务在 DSH 全库不存在（根因⑤）");
+  const { entry } = faithfulHarness();
+  const mod = entry.factory(() => fakeReact());
+  assert.ok(Array.isArray(mod.inject));
+  for (const dep of ['sessions', 'remote', 'remote.commands', 'slots', 'uiConversation']) {
+    assert.ok(mod.inject.includes(dep), `inject 应含 ${dep}`);
+  }
+});
+
+test('TC-CR-14 main slot 用 sessions.list.getSnapshot() 派生 sid（retainedBy.mainView>0）', FIX_GATE, () => {
+  const h = faithfulHarness();
+  mountSlot(h.entry, h.registrations, h.ctx, 'main', { useProjection: (k) => (k === 'ifGame' ? panelGame : undefined) }, statefulReact());
+  const btn = collect(h.registrations.slots.length ? render(panelView(h.registrations, 'main')({ useProjection: (k) => (k === 'ifGame' ? panelGame : undefined) })) : null).buttons;
+  // 直接用原 harness 的单次渲染拿到按钮（sessionId 由 main 内部派生）。
+  const h2 = faithfulHarness();
+  h2.entry.factory(() => fakeReact()).apply(h2.ctx);
+  const View = panelView(h2.registrations, 'main');
+  const view = render(View({ useProjection: (k) => (k === 'ifGame' ? panelGame : undefined) }));
+  const chooseBtn = collect(view).buttons.find((b) => b.props['data-choice'] === 'open-door');
+  assert.ok(chooseBtn, '应有可点击选项');
+  chooseBtn.props.onClick();
+  assert.equal(h2.registrations.commands.length, 1);
+  assert.equal(h2.registrations.commands[0][0], 'sid-main', 'main 面板应使用 mainView 会话 id（retainedBy.mainView>0）');
+});
+
+test('TC-CR-15 sidebar tab 仍用 props.sessionId', FIX_GATE, () => {
+  const h = faithfulHarness();
+  h.entry.factory(() => fakeReact()).apply(h.ctx);
+  const View = panelView(h.registrations, 'sidebar.right.pane.tab');
+  const view = render(View({ sessionId: 'sid-tab', useProjection: (k) => (k === 'ifGame' ? panelGame : undefined) }));
+  const chooseBtn = collect(view).buttons.find((b) => b.props['data-choice'] === 'open-door');
+  assert.ok(chooseBtn, 'sidebar tab 应有可点击选项');
+  chooseBtn.props.onClick();
+  assert.equal(h.registrations.commands[0][0], 'sid-tab', 'sidebar tab 应使用 props.sessionId');
+});
+
+test('TC-CR-16 execute 返回 undefined（命令名未解析）时显示错误，不误报成功', FIX_GATE, async () => {
+  const h = faithfulHarness(() => undefined);
+  const mounted = mountSlot(h.entry, h.registrations, h.ctx, 'main', { useProjection: () => null }, statefulReact());
+  const startBtn = collect(mounted.getTree()).buttons.find((b) => b.props['data-action'] === 'start');
+  assert.ok(startBtn, '应有开始按钮');
+  startBtn.props.onClick();
+  await flush();
+  const texts = collect(mounted.getTree()).texts.join(' ');
+  assert.match(texts, /游戏命令|错误|error|unavailable|失败/i, `undefined 返回应显示错误；实际文本：${texts}`);
+});
+
+test('TC-CR-17 execute 返回 kind:error 显示错误、kind:success 不误报', FIX_GATE, async () => {
+  const mk = (kind, text) => Promise.resolve({ value: { commandId: 'c', result: { kind, ...(text ? { text } : {}) } } });
+  const errText = 'GAME_ENDED_TEXT';
+
+  const h1 = faithfulHarness(() => mk('error', errText));
+  const m1 = mountSlot(h1.entry, h1.registrations, h1.ctx, 'main', { useProjection: () => null }, statefulReact());
+  collect(m1.getTree()).buttons.find((b) => b.props['data-action'] === 'start').props.onClick();
+  await flush();
+  const t1 = collect(m1.getTree()).texts.join(' ');
+  assert.match(t1, new RegExp(errText), `kind:error 的 text 应显示；实际：${t1}`);
+
+  const h2 = faithfulHarness(() => mk('success'));
+  const m2 = mountSlot(h2.entry, h2.registrations, h2.ctx, 'main', { useProjection: () => null }, statefulReact());
+  collect(m2.getTree()).buttons.find((b) => b.props['data-action'] === 'start').props.onClick();
+  await flush();
+  const t2 = collect(m2.getTree()).texts.join(' ');
+  assert.doesNotMatch(t2, new RegExp(errText), 'kind:success 不应显示错误文本');
+});

@@ -145,13 +145,33 @@
         return projection
       }
 
+      /* RemoteResult<CommandExecution> shape (verified in dsh-commands):
+       *   command name unresolved -> execute() resolves to undefined
+       *   success -> result.value.result.kind === 'success'
+       *   failure -> result.value.result.kind === 'error', text in .text
+       * Legacy Result {ok:false,error:{code,message}} is still accepted for
+       * older hosts / the QA fake harness. */
       function commandError(t, result, fallbackKey) {
-        if (!result || result.ok !== false) return ''
-        var code = result.error && result.error.code ? 'error.' + result.error.code : ''
-        var fallback = result.error && result.error.message ? result.error.message : ''
-        var localized = fmt(t, code, { message: fallback })
-        if (localized !== code) return localized
-        return fmt(t, fallbackKey || 'error.commandFailed', { message: fallback })
+        if (result === undefined) {
+          return fmt(t, 'error.commandUnavailable')
+        }
+        var exec = result && result.value
+        if (exec && exec.result && typeof exec.result === 'object') {
+          if (exec.result.kind === 'success') return ''
+          if (exec.result.kind === 'error') {
+            var label = fmt(t, fallbackKey || 'error.commandFailed')
+            var text = exec.result.text || ''
+            return text ? label + ' ' + text : label
+          }
+        }
+        if (result && result.ok === false) {
+          var code = result.error && result.error.code ? 'error.' + result.error.code : ''
+          var fallback = result.error && result.error.message ? result.error.message : ''
+          var key = code || (fallbackKey || 'error.commandFailed')
+          var localized = fmt(t, key)
+          return fallback ? localized + ' ' + fallback : localized
+        }
+        return ''
       }
 
       /* ---------- shared components ---------- */
@@ -403,7 +423,7 @@
       }
 
       return {
-        inject: ['slots', 'locale', 'remote', 'remote.commands', 'uiConversation'],
+        inject: ['slots', 'locale', 'remote', 'remote.commands', 'uiConversation', 'sessions'],
         apply: function (ctx) {
           ctx.effect(function () {
             return ctx.locale.register(NS, { en: en, zh: zh })
@@ -414,36 +434,82 @@
           }, MODULE_ID + ': narrative definition')
 
           /* /game_choose and /game_start go through the same Host GameService
-           * methods the agent tools call. Session id comes from the slot's
-           * standard prop, with a ctx fallback for embeddings. TODO(interface):
-           * confirm exact ctx.remote.commands.execute signature with inspection. */
-          function choose(sessionId, choiceId) {
-            if (!sessionId || !ctx.remote || !ctx.remote.commands) {
-              return Promise.resolve({
-                ok: false, error: { code: 'COMMAND_UNAVAILABLE', message: 'game command unavailable' }
-              })
+           * methods the agent tools call. execute() has three business args
+           * (sessionId, line, attachments) — verified in dsh-client-ui-plan.
+           * No fake "game command unavailable" guard here: session id is
+           * resolved at click time by sessionIdOf; an unavailable command is
+           * reported by commandError from the real RemoteResult. */
+          function runCommand(sessionId, line) {
+            if (!ctx.remote || !ctx.remote.commands) {
+              return Promise.resolve(undefined)
             }
-            return ctx.remote.commands.execute(sessionId, '/game_choose ' + choiceId, [])
+            try {
+              return Promise.resolve(ctx.remote.commands.execute(sessionId, line, []))
+            } catch (e) {
+              return Promise.resolve(undefined)
+            }
+          }
+          function choose(sessionId, choiceId) {
+            return runCommand(sessionId, '/game_choose ' + choiceId)
           }
           function start(sessionId) {
-            if (!sessionId || !ctx.remote || !ctx.remote.commands) {
-              return Promise.resolve({
-                ok: false, error: { code: 'COMMAND_UNAVAILABLE', message: 'game command unavailable' }
-              })
-            }
-            return ctx.remote.commands.execute(sessionId, '/game_start', [])
+            return runCommand(sessionId, '/game_start')
           }
 
           var t = ctx.locale.bind(NS)
+
+          /* Session id resolution, in priority order:
+           * 1) session-scoped slots (sidebar.right.pane.tab, chat node) get
+           *    props.sessionId injected by the framework;
+           * 2) root-scoped `main` has no sessionId — resolve the main-view
+           *    session from the sessions list (dsh-client-ui-session's
+           *    retainedBy.mainView > 0 algorithm) via props.useSessions or
+           *    the injected `sessions` service;
+           * 3) no fake "current session" service — no such service exists
+           *    anywhere in DSH.
+           * Read at click time so a late-mounted session still resolves. */
+          var sessionsSvc
+          try {
+            ctx.inject(['sessions'], function (svc) {
+              sessionsSvc = svc && svc.get ? svc.get('sessions') : undefined
+            })
+          } catch (e) { /* optional service absent in embeddings */ }
+          function mainViewSessionId() {
+            var svc = sessionsSvc || ctx.sessions
+            if (!svc && ctx.get) {
+              try { svc = ctx.get('sessions') } catch (e) { /* absent */ }
+            }
+            if (!svc || !svc.list || !svc.list.getSnapshot) return undefined
+            var state = svc.list.getSnapshot()
+            var byId = state && state.byId
+            if (!byId) return undefined
+            var ids = Object.keys(byId)
+            for (var i = 0; i < ids.length; i++) {
+              var retained = byId[ids[i]] && byId[ids[i]].retainedBy
+              if (retained && (retained.mainView || 0) > 0) return ids[i]
+            }
+            return undefined
+          }
           function sessionIdOf(props) {
             if (props && props.sessionId) return props.sessionId
-            try { return ctx.get('currentSessionId') } catch (e) { return undefined }
+            var fromHook = props && props.useSessions
+              ? props.useSessions(function (s) {
+                  var byId = (s && s.byId) || {}
+                  var ids = Object.keys(byId)
+                  for (var i = 0; i < ids.length; i++) {
+                    var retained = byId[ids[i]] && byId[ids[i]].retainedBy
+                    if (retained && (retained.mainView || 0) > 0) return ids[i]
+                  }
+                  return undefined
+                })
+              : undefined
+            if (fromHook) return fromHook
+            return mainViewSessionId()
           }
           function actionsOf(props) {
-            var sid = sessionIdOf(props)
             return {
-              choose: function (choiceId) { return choose(sid, choiceId) },
-              start: function () { return start(sid) }
+              choose: function (choiceId) { return choose(sessionIdOf(props), choiceId) },
+              start: function () { return start(sessionIdOf(props)) }
             }
           }
 
@@ -476,7 +542,13 @@
             })
           }
           var CompactPanel = function (props) {
-            return h(PanelView, { useProjection: props.useProjection, sessionId: props.sessionId })
+            var actions = actionsOf(props)
+            return h(GamePanel, {
+              t: t,
+              useProjection: props.useProjection,
+              choose: actions.choose,
+              start: actions.start
+            })
           }
           var PanelTitle = function () {
             return h('span', null, t ? t('panel') : 'Game')

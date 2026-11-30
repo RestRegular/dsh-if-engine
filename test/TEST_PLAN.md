@@ -1,6 +1,6 @@
-# dsh-if-engine 测试计划（QA · MVP/P0 + v0.2.0 面板）
+# dsh-if-engine 测试计划（QA · MVP/P0 + v0.2.0 面板 + v0.2.1 回归）
 
-> 状态：v1.2，依据 `docs/contracts.md` v1.1（导出签名冻结表 §2、rollCheck 返回 §6、Q-05 硬约束 §7 第 1 步、Q-06 从头重放 §9、fail-fast §2；§14 九条验收要点未变）复核；追加 v0.2.0 专用面板测试范围（记忆 `7a5a7ba0`：panel 需求推翻 Q2 的 Chat row 降级，改为 GamePanel + 四 slot）。架构背景见 `docs/architecture.md`。
+> 状态：v1.3，依据 `docs/contracts.md` v1.1（导出签名冻结表 §2、rollCheck 返回 §6、Q-05 硬约束 §7 第 1 步、Q-06 从头重放 §9、fail-fast §2；§14 九条验收要点未变）复核；追加 v0.2.0 专用面板测试范围（记忆 `7a5a7ba0`：panel 需求推翻 Q2 的 Chat row 降级，改为 GamePanel + 四 slot）；追加 v0.2.1 UI 报错回归测试（记忆 `0f99ea8b` / `e4d2945c`：命令名非法、rawInput 解析、CommandResult 返回、command/run 折叠、sessionId 来源、execute 返回值形状——核心教训是 fake ctx 不得模拟不存在的 API）。架构背景见 `docs/architecture.md`。
 > 负责人：qa（测试验收 Agent）。文件所有权：`test/**`。不修改 `src/**`、`docs/**` 等他人负责文件。
 > 契约变化时本计划与测试骨架需同步复核。
 
@@ -212,7 +212,7 @@ TC-V-08 原写法假设 validate 一次返回全部错误，与契约 v1.1 §2 f
 
 | 文件 | 状态 |
 |---|---|
-| `test/TEST_PLAN.md` | 本文 v1.2（对齐契约 v1.1 + v0.2 面板） |
+| `test/TEST_PLAN.md` | 本文 v1.3（对齐契约 v1.1 + v0.2 面板 + v0.2.1 回归） |
 | `test/helpers.mjs` | 模块加载 + 选择导出 + 冻结 + 扫描等基础设施 |
 | `test/fixtures/demo-game.mjs` | 契约 §13 示例剧本 + §3 初始化 state 工厂 |
 | `test/dice.test.mjs` | TC-D-01~07 |
@@ -220,9 +220,10 @@ TC-V-08 原写法假设 validate 一次返回全部错误，与契约 v1.1 §2 f
 | `test/validate.test.mjs` | TC-V-00~08 |
 | `test/reduce.test.mjs` | TC-R-01~06 |
 | `test/e2e.test.mjs` | TC-E-01~08 |
-| `test/host.test.mjs` | TC-H-01~05（L2 同一性） |
-| `test/projection.test.mjs` | TC-P-01~05（L4 投影重放） |
+| `test/host.test.mjs` | TC-H-01~05（L2 同一性；backend 已扩至 8 项） |
+| `test/projection.test.mjs` | TC-P-01~08（L4 投影重放 + v0.2.1 command/run/done） |
+| `test/commands.test.mjs` | TC-CMD-01~04（v0.2.1 Host 命令真实性回归，严格 fake ctx） |
 | `test/client-static.test.mjs` | TC-S-01~05（含 v0.2 面板静态检查） |
-| `test/client-runtime.test.mjs` | TC-CR-01~12（含 v0.2 面板运行时） |
+| `test/client-runtime.test.mjs` | TC-CR-01~17（含 v0.2 面板 + v0.2.1 sessionId/返回值回归） |
 
-> 当前实测：**66 pass / 0 skip / 0 fail**。frontend 面板已交付，9 项面板用例全部由 skip 转为真执行并通过；另按 frontend 明确的开始按钮约定收紧 TC-CR-08 为必断言，并新增 TC-CR-12（有投影时不显示开始按钮）、把 `data-choice` 属性纳入 TC-CR-07/10 断言。契约 v1.1 四项澄清与 §14 九条要点均已复核，引用仍准确。面板用例见 §4.6/§4.6b。
+> 当前实测：**76 pass / 5 skip / 0 fail**。backend 的 v0.2.1 Host 修复（裸命令名 / rawInput 解析 / CommandResult 返回 / command/run 折叠）已落盘并真跑通过（TC-CMD-01~04、TC-P-06~08 全绿）。5 项 skip 为 TC-CR-13~17，门控在 frontend 修复 client.js（去掉 `ctx.get('currentSessionId')`、inject 加 sessions、正确识别 execute 的 undefined / kind:error 返回值）后自动启用。契约 v1.1 四项澄清与 §14 九条要点均已复核，引用仍准确。
