@@ -1,9 +1,10 @@
-# dsh-if-engine 数据契约与接口定义（v1.1 · MVP 实现权威依据）
+# dsh-if-engine 数据契约与接口定义（v1.2 · MVP 实现权威依据）
 
 > 本文是 backend / frontend / qa 的唯一契约来源。架构背景见 `docs/architecture.md`。
 > 类型用 TypeScript 语法表述，**运行时不引入编译链**，JS 实现按同等结构返回普通对象。
 > 凡标注「硬约束」的条目不得更改；有歧义时以本文为准，需变更先找 architect 裁决并 bump `GameState.version`。
 > **v1.1 变更（仅澄清，不改语义）**：按 QA 首轮反馈冻结纯函数层导出名与 `rollCheck` 返回结构（Q-01/Q-02）；明确 CHOOSE 的空 state 判定优先于定义解析（Q-05）；补充投影必须从头重放、全局 definitions Map 仅内置单剧本使用，并登记 P1 技术债（Q-06）。`GameState.version` 与 `PROJECTION_STATE_VERSION` 均保持 1。
+> **v1.2 变更（UI 槽位）**：panel 追加专用游戏界面需求，推翻 Q2 的 Chat row 降级；§11 改为「专用面板为主（四 slot 模式）、Chat row 为辅」。数据结构与 Host 接口不变，无需改 `GameState.version`。
 
 ---
 
@@ -452,8 +453,8 @@ interface GameStateView {
 ```
 
 - `choices.enabled` 由 `evaluateCondition(choice.when, state)` 决定；禁用选项仍展示但不可点击（可附禁用原因文案，MVP 可省）。
-- **Chat row（MVP 主路径）**：`ctx.uiConversation.events.register()` 注册 `kind: 'if-narrative'`，view 在 `conversation.chat.node` slot；承载 `narrate` / `scene` / `dice` 三类事件。
-- **GamePanel（P1）**：专用 slot 待实测；MVP 不依赖它，UI 退化为 Chat row + `conversation.composer.dock` 紧凑控件。
+- **专用面板（主，v0.2.0 起）**：panel 追加需求推翻 Q2 降级。用 dsh-team-hub 已实测的四 slot 模式 `sidebar.right.pane.tab` + `sidebar.right.pane.tab.title` + `main` + `sidebar.panellist`（注册样例 `@restregular/dsh-team-hub/client.js:3214-3225`，记忆 864c5446 已验证侧栏真实渲染），承载场景叙事、选项、角色卡、背包与骰子结果。
+- **Chat row（辅，保留）**：`ctx.uiConversation.events.register()` 注册 `kind: 'if-narrative'`，view 在 `conversation.chat.node` slot；承载 `narrate` / `scene` / `dice` 三类事件。
 - 组件：`SceneView` / `ChoiceList` / `CharSheet` / `Inventory` / `DiceResult`；本地只保留 UI 临时状态（展开/折叠、输入框内容）。
 - UI 按钮经 `ctx.remote.commands.execute()`（入口待 inspection 确认）调用 `GameService.choose()`，展示返回的 `error.message`。
 - 可见文案走 Client locale service；样式只用 `--dsw-alias-*` token；class 统一 `dsh-if-` 前缀。

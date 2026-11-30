@@ -1,6 +1,6 @@
 {
   "name": "@restregular/dsh-if-engine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Turn DSH sessions into playable text adventures: scenes, characters, items, conditions and deterministic dice.",
   "type": "module",
   "exports": {

@@ -1,4 +1,4 @@
-# dsh-if-engine 架构设计（v0.2 · lead 裁决已落）
+# dsh-if-engine 架构设计（v0.3 · lead 裁决已落 + v0.2.0 专用面板变更）
 
 > 状态：架构定稿。六项开放问题已由 lead 逐条裁决（见 §8），核心裁决 D1/D2/D3 与包名 V-001 已登记口径库并用带版本标记钉在本文件对应段落。
 > 本文所有「需实测确认」项均因当前会话无 `cordis_inspect_*` 工具而无法验证，落地前由 backend/frontend 用 inspection 或包源码确认；lead 裁决 Q6 不强制 inspection 环境，保留降级路径即可，不阻塞开发。
@@ -349,10 +349,13 @@ interface GameService {
 
 ### 5.7 Client 契约
 
-- **Chat row**：用 `ctx.uiConversation.events.register()` 注册事件定义（如 `kind: 'if-narrative'`），view 放 `conversation.chat.node` slot；承载叙事文本与骰子结果。
-- **GamePanel**：放一个已分配空间的专用 slot（**需实测 `Slots.listSubTree` 确认**；若无合适 slot，MVP 退化为仅 Chat row + composer dock 的紧凑控件）。
-- 组件：`SceneView`（标题+描述）、`ChoiceList`（按钮，禁用态由条件求值结果决定）、`CharSheet`、`Inventory`、`DiceResult`。
+**v0.2.0 需求变更（panel 追加）：专用游戏界面成为主路径，推翻裁决 Q2 的 Chat row 降级。**
+
+- **专用面板（主，v0.2.0 起）**：复用 dsh-team-hub 已实测的四 slot 模式——`sidebar.right.pane.tab` + `sidebar.right.pane.tab.title` + `main` + `sidebar.panellist`。slot 注册样例见 `~/.dsh/profiles/desktop/node_modules/@restregular/dsh-team-hub/client.js:3214-3225`；同一组件在侧栏真实渲染的可用性已由记忆 `864c5446` 验证（侧栏与主面板共享同一组件与数据，compact 模式缩小默认 zoom 与控件）。游戏面板承载场景叙事、选项按钮、角色卡、背包与骰子结果。
+- **Chat row（辅，保留）**：`ctx.uiConversation.events.register()` 注册 `kind: 'if-narrative'`，view 放 `conversation.chat.node` slot；承载叙事文本与骰子结果，作为会话内的轻量补充，不再是唯一落地。
+- 组件：`SceneView`（标题+描述）、`ChoiceList`（按钮，禁用态由条件求值结果决定）、`CharSheet`、`Inventory`、`DiceResult`；同一套组件在专用面板与 Chat row 中复用。
 - 所有可见文案走 Client locale service；样式只用 `--dsw-alias-*` token。
+- UI 操作与工具调用仍共用同一 `GameService` 方法（H6 不变）；UI 按钮经 `ctx.remote.commands.execute()` 调 Host（入口仍待确认，见 R2）。
 
 ### 5.8 剧本格式与校验
 
@@ -365,7 +368,7 @@ interface GameService {
 
 | 风险 | 影响 | 对策 |
 |---|---|---|
-| R1：Client slot 不确定 | UI 无处落地 | 先实测 `Slots.listSubTree`；设计保留「Chat row 为主 + 专用 panel 为辅」的降级路径 |
+| R1：Client slot 不确定 | ~~UI 无处落地~~ **已解决** | slot 路径已由 dsh-team-hub 实测确认：`sidebar.right.pane.tab` + `.tab.title` + `main` + `sidebar.panellist`（记忆 864c5446，client.js:3214-3225）。v0.2.0 起以专用面板为主、Chat row 为辅；不再需要降级探测 |
 | R2：`ctx.remote.commands.execute()` 入口未确认 | UI 按钮打不通 Host | inspection 确认；若不存在，改用其他 Client-callable Host 入口，仍守「同一服务方法」原则 |
 | R3：状态重放与 fork/resume 冲突 | 状态错乱 | 纯 reduce + 状态内 RNG；所有状态变更只经 tool-call 事件；`stateVersion` 治理兼容性；投影必须从头完整重放（禁止中间 checkpoint 恢复 CHOOSE/ROLL），见 contracts.md §9 |
 | R8：全局 definitions Map 串定义 | 多会话/多剧本并存时定义错乱 | MVP 限内置单剧本 + 从头重放自洽（lead 裁决不阻塞）；P1 必办：state 携带不可变 definition 引用、去掉全局 Map，见 contracts.md §9 |
@@ -409,7 +412,7 @@ interface GameService {
 | # | 议题 | 裁决 |
 |---|---|---|
 | Q1 | npm scope / 包名 | `@restregular/dsh-if-engine`（依据本机既定 npm 账号，凭据走 devcred 的 npm-agent-use） |
-| Q2 | Client 落地 slot | 接受「Chat row 为主、panel 待实测」的 MVP 降级；不为 slot 实测卡住 MVP，按 R1 降级路径走 |
+| Q2 | Client 落地 slot | ~~接受「Chat row 为主、panel 待实测」的 MVP 降级~~ **v0.2.0 已推翻**：panel 追加专用游戏界面需求，改用 dsh-team-hub 四 slot 模式，专用面板为主、Chat row 为辅；R1 已解决 |
 | Q3 | 权威状态存储 | 采纳「会话投影重放 + 状态内 RNG」为唯一事实源；纯函数层禁 `Math.random`/`Date.now`（硬约束） |
 | Q4 | 玩家动作驱动 | MVP 只做工具调用 + 按钮；自由文本映射不在核心实现，仅作 Agent 提示词侧可选约定（R6 维持） |
 | Q5 | 剧本来源 | MVP 只内置 1 个示例剧本；导入 JSON 推到 P1 |

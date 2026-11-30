@@ -1,6 +1,6 @@
-# dsh-if-engine 测试计划（QA · MVP/P0）
+# dsh-if-engine 测试计划（QA · MVP/P0 + v0.2.0 面板）
 
-> 状态：v1.1，依据 `docs/contracts.md` v1.1（导出签名冻结表 §2、rollCheck 返回 §6、Q-05 硬约束 §7 第 1 步、Q-06 从头重放 §9、fail-fast §2；§14 九条验收要点未变）复核。架构背景见 `docs/architecture.md`。
+> 状态：v1.2，依据 `docs/contracts.md` v1.1（导出签名冻结表 §2、rollCheck 返回 §6、Q-05 硬约束 §7 第 1 步、Q-06 从头重放 §9、fail-fast §2；§14 九条验收要点未变）复核；追加 v0.2.0 专用面板测试范围（记忆 `7a5a7ba0`：panel 需求推翻 Q2 的 Chat row 降级，改为 GamePanel + 四 slot）。架构背景见 `docs/architecture.md`。
 > 负责人：qa（测试验收 Agent）。文件所有权：`test/**`。不修改 `src/**`、`docs/**` 等他人负责文件。
 > 契约变化时本计划与测试骨架需同步复核。
 
@@ -108,12 +108,33 @@
 | TC-E-07 | 重放一致 | 同 action 序列两次执行末态深相等 |
 | TC-E-08 | 坏剧本 | START 返回 `INVALID_DEFINITION` |
 
-### 4.6 Client 静态合规（TC-S · 契约 H4/§14.9）
+### 4.6 Client 静态合规（TC-S · 契约 H4/§14.9 + v0.2 面板）
 
 | ID | 用例 | 断言要点 |
 |---|---|---|
 | TC-S-01 | IIFE | `client.js` 整体包裹在 IIFE |
 | TC-S-02 | 无顶层泄漏 | 顶层无 `const` / `let` |
+| TC-S-03 | 面板四 slot 存在 | `sidebar.right.pane.tab` / `.tab.title` / `main` / `sidebar.panellist` 注册代码存在（skip 直至 frontend 落盘） |
+| TC-S-04 | 面板 key 唯一 | 注册 key 无重复 |
+| TC-S-05 | IIFE 回归 | 面板代码未破坏 IIFE 整体包裹（以 `})()` 结尾） |
+
+### 4.6b Client 运行时（TC-CR · v0.2 面板，依赖 fake ctx harness）
+
+| ID | 用例 | 断言要点 |
+|---|---|---|
+| TC-CR-01 | IIFE 加载 | `client.js` 向 module loader 注册 |
+| TC-CR-02 | apply 注册 | locale / narrative / chat slot |
+| TC-CR-03 | 事件过滤 | narrative 只认 game_* 工具事件（H7） |
+| TC-CR-04 | Chat row | 选项按钮走 `/game_choose` |
+| TC-CR-05 | 面板四 slot | 四个 slot 均已注册 |
+| TC-CR-06 | GamePanel 渲染 | 场景/选项/骰子/属性背包文本齐全 |
+| TC-CR-07 | 面板选项按钮 | 走 `/game_choose`（H6） |
+| TC-CR-08 | 面板开始按钮 | 走 `/game_start`（H6） |
+| TC-CR-09 | 终局态 | 显示 outcome；选项不可点击 |
+| TC-CR-10 | disabled 态 | when=false 选项 disabled 且无 onClick |
+| TC-CR-11 | 空态 | 无 projection 时四 slot 不崩 |
+
+> 面板用例（TC-S-03/04、TC-CR-05~11）通过 `panelDelivered()` 特性检测自动 skip：frontend 在 `client.js` 写入任一 panel slot 名后，同一命令自动转为真执行。
 
 ### 4.7 Host / E2E（后续补）
 
@@ -190,7 +211,7 @@ TC-V-08 原写法假设 validate 一次返回全部错误，与契约 v1.1 §2 f
 
 | 文件 | 状态 |
 |---|---|
-| `test/TEST_PLAN.md` | 本文 v1.0（对齐契约 v1.0） |
+| `test/TEST_PLAN.md` | 本文 v1.2（对齐契约 v1.1 + v0.2 面板） |
 | `test/helpers.mjs` | 模块加载 + 选择导出 + 冻结 + 扫描等基础设施 |
 | `test/fixtures/demo-game.mjs` | 契约 §13 示例剧本 + §3 初始化 state 工厂 |
 | `test/dice.test.mjs` | TC-D-01~07 |
@@ -200,7 +221,7 @@ TC-V-08 原写法假设 validate 一次返回全部错误，与契约 v1.1 §2 f
 | `test/e2e.test.mjs` | TC-E-01~08 |
 | `test/host.test.mjs` | TC-H-01~05（L2 同一性） |
 | `test/projection.test.mjs` | TC-P-01~05（L4 投影重放） |
-| `test/client-static.test.mjs` | TC-S-01~02 |
-| `test/client-runtime.test.mjs` | TC-CR-01~04（L3 运行时） |
+| `test/client-static.test.mjs` | TC-S-01~05（含 v0.2 面板静态检查） |
+| `test/client-runtime.test.mjs` | TC-CR-01~11（含 v0.2 面板运行时） |
 
-> 全量实测：55 pass / 0 skip / 0 fail。契约 v1.1 四项澄清（Q-01/Q-02/Q-05/fail-fast）与 §14 九条要点均已复核，引用仍准确。
+> 当前实测：56 pass / 9 skip（面板用例，待 frontend 落盘自动启用）/ 0 fail。原有 55 项全绿不受影响；契约 v1.1 四项澄清与 §14 九条要点均已复核，引用仍准确。面板用例见 §4.6/§4.6b。
