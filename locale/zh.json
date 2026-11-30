@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "title": "文字游戏引擎",
+    "description": "把 DSH 会话变成可玩的文字游戏：场景叙事、条件选项与可重放的骰子判定，按钮与 Agent 工具调用同一套游戏服务。",
+    "detail": "docs/DETAIL.md"
+  },
+  "ui": {
+    "scene.title": "场景",
+    "choice.available": "请选择",
+    "choice.disabled": "暂不可用",
+    "choice.retry": "再试一次",
+    "dice.result": "掷骰：{dice} → {rolls} + {modifier} = {total} / 难度 {difficulty} — {outcome}",
+    "dice.pass": "成功",
+    "dice.fail": "失败",
+    "game.ended": "故事结束：{outcome}",
+    "error.NOT_STARTED": "游戏尚未开始。",
+    "error.CHOICE_UNAVAILABLE": "当前无法选择该选项。",
+    "error.commandFailed": "命令执行失败：{message}",
+    "error.commandUnavailable": "当前会话无法使用游戏命令。"
+  }
+}

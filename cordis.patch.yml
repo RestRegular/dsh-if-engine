@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-if-engine
+      name: '@restregular/dsh-if-engine'
+      config: {}

@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "title": "If engine",
+    "description": "Turns a DSH conversation into a playable text adventure: narrated scenes, conditional choices and replayable dice checks, driven by the same game service from both buttons and agent tools.",
+    "detail": "docs/DETAIL.md"
+  },
+  "ui": {
+    "scene.title": "Scene",
+    "choice.available": "Your move",
+    "choice.disabled": "Unavailable",
+    "choice.retry": "Try again",
+    "dice.result": "Dice: {dice} → {rolls} + {modifier} = {total} vs {difficulty} — {outcome}",
+    "dice.pass": "Success",
+    "dice.fail": "Failure",
+    "game.ended": "The story ends: {outcome}",
+    "error.NOT_STARTED": "The game has not started yet.",
+    "error.CHOICE_UNAVAILABLE": "That choice is not available now.",
+    "error.commandFailed": "Command failed: {message}",
+    "error.commandUnavailable": "Game commands are not available in this session."
+  }
+}
